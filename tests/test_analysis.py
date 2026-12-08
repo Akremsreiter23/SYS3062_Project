@@ -128,5 +128,35 @@ class TestAnalysisRun(unittest.TestCase):
         self.assertGreater(u["Security lane busy"], u["Precheck lane busy"])
 
 
+
+class TestTwoLaneAnalysis(unittest.TestCase):
+    def test_run_trial_uses_given_simulation(self):
+        import main_two_security
+        result_one = analysis.run_trial(1)[0]
+        result_two = analysis.run_trial(1, main_two_security)[0]
+        self.assertEqual(result_one, main.simulate(1, verbose=False, realtime=False))
+        self.assertEqual(result_two, main_two_security.simulate(1, verbose=False, realtime=False))
+
+    def test_two_lane_analysis_has_short_security_line(self):
+        import main_two_security
+        with redirect_stdout(io.StringIO()):
+            one = analysis.main_analysis(5)
+            two = analysis.main_analysis(5, sim=main_two_security)
+        peak = lambda r: max(c["security_waiting"] + c["security_lane"] for c in r["avg_series"].values())
+        self.assertLess(peak(two), peak(one) / 3)
+        self.assertGreater(sum(r["seated"] for r in two["results"]), sum(r["seated"] for r in one["results"]))
+
+    def test_chart_title_names_the_system(self):
+        import main_two_security
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()):
+            path = os.path.join(d, "chart.png")
+            with mock.patch("matplotlib.axes.Axes.set_title") as set_title:
+                analysis.main_analysis(2, chart_path=path, sim=main_two_security, system_label="Two security lanes")
+            self.assertTrue(os.path.exists(path))
+            titles = [c.args[0] for c in set_title.call_args_list]
+            self.assertTrue(any(t.startswith("Two security lanes:") for t in titles), titles)
+
+
 if __name__ == "__main__":
     unittest.main()

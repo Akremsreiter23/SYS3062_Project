@@ -1,6 +1,8 @@
 """Bottleneck analysis: run many trials and measure how many passengers are in
 each stage over time, how long they spend in each stage, and how busy each
-resource is. Usage:  python3 analysis.py [num_trials]"""
+resource is. Usage:  python3 analysis.py [num_trials] [--two-lanes]
+  default      -> one general security lane (main.py), chart saved to stage_counts.png
+  --two-lanes  -> two general security lanes (main_two_security.py), chart saved to stage_counts_two_lanes.png"""
 import os
 import sys
 import statistics
@@ -21,7 +23,7 @@ FLOW = ["security_waiting", "security_lane", "precheck_waiting", "precheck_lane"
         "gate_area", "desk_line", "jet_bridge", "aisle"]
 
 
-def run_trial(seed):
+def run_trial(seed, sim=main):
     """Run one trial and record counts per stage per step and each passenger's stage history."""
     counts = {}                         # sim_time -> {stage: count}
     first_seen = defaultdict(dict)      # passenger id -> {stage: first time seen}
@@ -48,7 +50,7 @@ def run_trial(seed):
             flags["s2_steps"] += state["s2_on"]
             flags["entry_blocked"] += row["jet_bridge"] > 0
 
-    result = main.simulate(seed, verbose=False, realtime=False, on_step=on_step)
+    result = sim.simulate(seed, verbose=False, realtime=False, on_step=on_step)
     return result, counts, first_seen, arrival, flags
 
 
@@ -74,7 +76,7 @@ def pct(values, q):
     return values[min(len(values) - 1, int(q * len(values)))]
 
 
-def main_analysis(n_trials=50, chart_path=None):
+def main_analysis(n_trials=50, chart_path=None, sim=main, system_label=None):
     seeds = range(1, n_trials + 1)
     all_counts, all_times = [], defaultdict(list)
     peaks = defaultdict(list)
@@ -82,7 +84,7 @@ def main_analysis(n_trials=50, chart_path=None):
     events = defaultdict(list)
 
     for seed in seeds:
-        result, counts, first_seen, arrival, flags = run_trial(seed)
+        result, counts, first_seen, arrival, flags = run_trial(seed, sim)
         results.append(result)
         all_counts.append(counts)
         for stage, vals in stage_times(first_seen, arrival).items():
@@ -156,7 +158,7 @@ def main_analysis(n_trials=50, chart_path=None):
           f"(sd {statistics.pstdev(r['denied'] for r in results):.1f})")
 
     if chart_path:
-        make_chart(avg_series, columns, chart_path, n_trials)
+        make_chart(avg_series, columns, chart_path, n_trials, system_label)
     return {
         "avg_series": avg_series,
         "stage_times": dict(all_times),
@@ -165,7 +167,7 @@ def main_analysis(n_trials=50, chart_path=None):
     }
 
 
-def make_chart(avg_series, columns, path, n_trials):
+def make_chart(avg_series, columns, path, n_trials, label=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -180,7 +182,8 @@ def make_chart(avg_series, columns, path, n_trials):
     for c in queues:
         ax1.plot(hours, [avg_series[t][c] for t in times], label=LABELS[c], linewidth=1.8)
     ax1.set_ylabel("Passengers (avg)")
-    ax1.set_title(f"Where passengers are, averaged over {n_trials} trials")
+    title = f"Where passengers are, averaged over {n_trials} trials"
+    ax1.set_title(f"{label}: {title.lower()}" if label else title)
     ax1.legend(ncol=4, fontsize=8, loc="upper left")
     ax1.grid(alpha=0.3)
 
@@ -204,5 +207,12 @@ def make_chart(avg_series, columns, path, n_trials):
 
 
 if __name__ == "__main__":
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 50
-    main_analysis(n, chart_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "stage_counts.png"))
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    n = int(args[0]) if args else 50
+    here = os.path.dirname(os.path.abspath(__file__))
+    if "--two-lanes" in sys.argv:
+        import main_two_security
+        main_analysis(n, chart_path=os.path.join(here, "stage_counts_two_lanes.png"),
+                      sim=main_two_security, system_label="Two security lanes")
+    else:
+        main_analysis(n, chart_path=os.path.join(here, "stage_counts.png"))
