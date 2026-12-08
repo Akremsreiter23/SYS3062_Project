@@ -1,14 +1,21 @@
 """Bottleneck analysis: run many trials and measure how many passengers are in
 each stage over time, how long they spend in each stage, and how busy each
 resource is. Usage:  python3 analysis.py [num_trials] [--two-lanes]
-  default      -> one general security lane (main.py), chart saved to stage_counts.png
-  --two-lanes  -> two general security lanes (main_two_security.py), chart saved to stage_counts_two_lanes.png"""
+  default      -> one general security lane (main.py), chart saved to charts/stage_counts.png
+  --two-lanes  -> two general security lanes (main_two_security.py), chart saved to charts/stage_counts_two_lanes.png"""
 import os
 import sys
 import statistics
 from collections import defaultdict
 
 import main
+
+# All charts and diagrams go in the project's charts/ folder (next to code/ and tests/)
+CHARTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "charts")
+
+
+def default_chart_path(two_lanes=False):
+    return os.path.join(CHARTS_DIR, "stage_counts_two_lanes.png" if two_lanes else "stage_counts.png")
 
 STAGES = ["precheck_waiting", "precheck_lane", "security_waiting", "security_lane",
           "gate_area", "desk_line", "jet_bridge", "aisle", "seated", "denied"]
@@ -202,6 +209,8 @@ def make_chart(avg_series, columns, path, n_trials, label=None):
     ax1.text(main.BOARDING_START / 3600, ax1.get_ylim()[1] * 0.95, " boarding", fontsize=8, color="gray")
     ax1.text(main.BOARDING_CUTOFF / 3600, ax1.get_ylim()[1] * 0.95, " cutoff", fontsize=8, color="gray")
     fig.tight_layout()
+    if os.path.dirname(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
     fig.savefig(path, dpi=130)
     print(f"\nChart saved to {path}")
 
@@ -209,10 +218,9 @@ def make_chart(avg_series, columns, path, n_trials, label=None):
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     n = int(args[0]) if args else 50
-    here = os.path.dirname(os.path.abspath(__file__))
     if "--two-lanes" in sys.argv:
         import main_two_security
-        main_analysis(n, chart_path=os.path.join(here, "stage_counts_two_lanes.png"),
+        main_analysis(n, chart_path=default_chart_path(two_lanes=True),
                       sim=main_two_security, system_label="Two security lanes")
     else:
-        main_analysis(n, chart_path=os.path.join(here, "stage_counts.png"))
+        main_analysis(n, chart_path=default_chart_path())

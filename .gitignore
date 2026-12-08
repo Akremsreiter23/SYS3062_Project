@@ -1,0 +1,9 @@
+# Python bytecode (generated automatically when the code runs)
+__pycache__/
+*.pyc
+
+# Temporary file the VS Code "Code Runner" extension creates when running a selection
+tempCodeRunnerFile.py
+
+# macOS
+.DS_Store

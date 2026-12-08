@@ -5,6 +5,7 @@
 #Prints an overall summary table first (one row per metric, one column per system).
 #Run:  python3 security_tables.py        (50 seeds)
 #      python3 security_tables.py 20     (20 seeds)
+import os
 import sys
 import math
 import main
@@ -13,6 +14,9 @@ import main_two_security
 WINDOW = 30 * 60   # seconds per table row
 NUM_WINDOWS = 7    # 07:00-10:30
 DEFAULT_TRIALS = 50
+
+# All charts and diagrams go in the project's charts/ folder (next to code/ and tests/)
+CHARTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "charts")
 
 AFTER_SECURITY = ("gate_area", "desk_line", "jet_bridge", "aisle", "seated")
 
@@ -389,9 +393,10 @@ def save_comparison_png(one, two, path, n_trials, rows=None,
     return path
 
 
-def export_summary_pngs(one, two, n_trials, out_dir="."):
-    """Slide 1: the current system on its own. Slide 2: one lane vs. two lanes side by side."""
-    import os
+def export_summary_pngs(one, two, n_trials, out_dir=CHARTS_DIR):
+    """Slide 1: the current system on its own. Slide 2: one lane vs. two lanes side by side.
+    Saved in charts/ by default."""
+    os.makedirs(out_dir, exist_ok=True)
     return {
         "one": save_summary_png(one, "Current system: one general security lane",
                                 os.path.join(out_dir, PNG_FILES["one"]), n_trials),

@@ -1,9 +1,13 @@
 #Software architecture diagram of the CHO Airport simulation, saved as a slide-ready PNG (16:9).
 #Three layers: reporting/analysis scripts -> simulation drivers -> component classes,
 #plus the tests folder and the generated outputs.
-#Run:  python3 architecture_diagram.py      -> architecture.png
+#Run:  python3 architecture_diagram.py      -> charts/architecture.png
 import os
 import sys
+
+# All charts and diagrams go in the project's charts/ folder (next to code/ and tests/)
+CHARTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "charts")
+DEFAULT_PATH = os.path.join(CHARTS_DIR, "architecture.png")
 
 NAVY = "#1F3A5F"
 LAYER_COLORS = {
@@ -43,8 +47,8 @@ BOXES = {
              "S1 always on\nS2 on at 15 in line\n15 s per person"),
     "plane": (9.94, 0.45, 2.26, 1.95, "component", "airplane.py",
               "45-row aisle\nno passing\n15 s to sit"),
-    "outputs": (12.75, 6.0, 2.75, 2.0, "side", "Outputs",
-                "console summaries\nstage_counts*.png\nsummary_*.png"),
+    "outputs": (12.75, 5.7, 2.75, 2.3, "side", "Outputs",
+                "console summaries\ncharts/ folder:\nstage_counts*.png\nsummary_*.png\narchitecture.png"),
     "tests": (12.75, 0.45, 2.75, 5.0, "side", "tests/",
               "unittest suite\n\nunit tests:\none file per class\n\n"
               "integration tests:\nfull simulate() runs,\nmeans and variances\n"
@@ -131,12 +135,13 @@ def make_diagram(path):
            "group call  →  service desk  →  airplane aisle  →  seated"
     fig.text(0.03, 0.905, flow, fontsize=10.5, color="#555555", ha="left", va="top")
 
+    if os.path.dirname(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
     fig.savefig(path, facecolor="white")
     plt.close(fig)
     return path
 
 
 if __name__ == "__main__":
-    here = os.path.dirname(os.path.abspath(__file__))
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "architecture.png")
+    out = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PATH
     print(f"Saved {make_diagram(out)}")
