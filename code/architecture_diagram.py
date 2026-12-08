@@ -129,6 +129,16 @@ def make_diagram(path):
     for y in (4.5, 1.4):
         ax.annotate("", xy=(12.2, y), xytext=(12.75, y),
                     arrowprops=dict(arrowstyle="-|>", color="#777777", lw=1.3, linestyle=(0, (4, 3))))
+    # tests -> reporting scripts (test_analysis.py, test_security_tables.py): routed up the right edge
+    # and across the top so it does not cross the Outputs box or the other arrows
+    dashed = dict(color="#777777", lw=1.3, linestyle=(0, (4, 3)))
+    top_y, edge_x = 8.32, 15.62
+    ax.plot([15.5, edge_x, edge_x, BOXES["analysis"][0] + 4.6], [3.0, 3.0, top_y, top_y], **dashed)
+    for name in ("analysis", "tables"):
+        x = BOXES[name][0] + 4.6
+        ax.annotate("", xy=(x, BOXES[name][1] + BOXES[name][3]), xytext=(x, top_y),
+                    arrowprops=dict(arrowstyle="-|>", mutation_scale=12, **dashed))
+    ax.text(13.6, top_y + 0.06, "tests", fontsize=8.3, color="#777777", ha="center", va="bottom", style="italic")
 
     # passenger flow strip under the title: what the components model, in order
     flow = "Passenger flow:  arrival  →  precheck / security  →  gate area  →  " \
