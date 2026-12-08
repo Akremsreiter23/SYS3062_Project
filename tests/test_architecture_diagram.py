@@ -9,7 +9,7 @@ import architecture_diagram as ad
 
 CODE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "code")
 # helper scripts that are not part of the simulation itself
-NOT_IN_DIAGRAM = {"architecture_diagram.py", "tempCodeRunnerFile.py"}
+NOT_IN_DIAGRAM = {"architecture_diagram.py", "tests_table.py", "tempCodeRunnerFile.py"}
 
 
 class TestArchitectureDiagram(unittest.TestCase):
