@@ -22,8 +22,10 @@ from airplane import airplane
 # so the tests fail if the code's parameters drift away from the spec.
 SPEC_PRECHECK_CHANCE = 0.2
 SPEC_POISSON_MEAN_GAP = 75     # seconds between arrivals (rate 1/75 per second)
-SPEC_PRECHECK_TIME = 60        # seconds per precheck passenger
-SPEC_SECURITY_TIME = 120       # seconds per general security passenger
+SPEC_PRECHECK_TIME = 60        # mean seconds per precheck passenger (lognormal)
+SPEC_PRECHECK_SD = 30
+SPEC_SECURITY_TIME = 120       # mean seconds per general security passenger (lognormal)
+SPEC_SECURITY_SD = 60
 
 
 # ---------------------------------------------------------------- unit tests
@@ -175,33 +177,77 @@ class TestSimulateIntegration(unittest.TestCase):
         self.assertEqual(r["seated"] + r["denied"], main.TOTAL_PASSENGERS)
 
 
-class TestScreeningRates(unittest.TestCase):
-    """Precheck should screen 1 person per minute and security 1 per 2 minutes.
-    The service desk runs once per 30s step, so it is used as the step counter."""
+class TestLognormalScreening(unittest.TestCase):
+    """Screening times are lognormal: precheck mean 60s / SD 30s,
+    security mean 120s / SD 60s."""
 
     def test_constants_match_spec(self):
         self.assertEqual(main.PRECHECK_TIME, SPEC_PRECHECK_TIME)
+        self.assertEqual(main.PRECHECK_SD, SPEC_PRECHECK_SD)
         self.assertEqual(main.SECURITY_TIME, SPEC_SECURITY_TIME)
+        self.assertEqual(main.SECURITY_SD, SPEC_SECURITY_SD)
 
-    def count_calls(self, seed):
-        with mock.patch.object(precheck, "process_passenger", autospec=True,
-                               side_effect=precheck.process_passenger) as pre_calls, \
-             mock.patch.object(security, "process_passenger", autospec=True,
-                               side_effect=security.process_passenger) as sec_calls, \
-             mock.patch.object(servicedesk, "process", autospec=True,
-                               side_effect=servicedesk.process) as steps:
-            run_quiet(seed)
-        return pre_calls.call_count, sec_calls.call_count, steps.call_count
+    def draws(self, mean, sd, n=20000, seed=1):
+        rng = random.Random(seed)
+        return [main.lognormal_time(mean, sd, rng) for _ in range(n)]
 
-    def test_precheck_screens_once_per_minute(self):
-        pre, _, steps = self.count_calls(1)
-        every = SPEC_PRECHECK_TIME // main.STEP          # every 2 steps
-        self.assertEqual(pre, -(-steps // every))        # ceil(steps / 2)
+    def test_precheck_mean_and_variance(self):
+        x = self.draws(SPEC_PRECHECK_TIME, SPEC_PRECHECK_SD)
+        helpers.assert_mean_var(self, x, SPEC_PRECHECK_TIME, SPEC_PRECHECK_SD ** 2,
+                                mean_tol=1.0, var_tol=0.12 * SPEC_PRECHECK_SD ** 2,
+                                label="precheck time (s)")
 
-    def test_security_screens_once_per_two_minutes(self):
-        _, sec, steps = self.count_calls(1)
-        every = SPEC_SECURITY_TIME // main.STEP          # every 4 steps
-        self.assertEqual(sec, -(-steps // every))        # ceil(steps / 4)
+    def test_security_mean_and_variance(self):
+        x = self.draws(SPEC_SECURITY_TIME, SPEC_SECURITY_SD)
+        helpers.assert_mean_var(self, x, SPEC_SECURITY_TIME, SPEC_SECURITY_SD ** 2,
+                                mean_tol=2.0, var_tol=0.12 * SPEC_SECURITY_SD ** 2,
+                                label="security time (s)")
+
+    def test_times_are_positive_and_right_skewed(self):
+        x = self.draws(SPEC_SECURITY_TIME, SPEC_SECURITY_SD)
+        self.assertTrue(all(v > 0 for v in x))
+        self.assertLess(statistics.median(x), statistics.mean(x))   # lognormal: median < mean
+
+    def test_log_of_times_is_normal(self):
+        # If T is lognormal, log(T) ~ Normal(mu, sigma^2) with
+        # sigma^2 = ln(1 + (sd/mean)^2) and mu = ln(mean) - sigma^2 / 2
+        import math
+        m, s = SPEC_SECURITY_TIME, SPEC_SECURITY_SD
+        sigma2 = math.log(1 + (s / m) ** 2)
+        mu = math.log(m) - sigma2 / 2
+        logs = [math.log(v) for v in self.draws(m, s)]
+        helpers.assert_mean_var(self, logs, mu, sigma2, mean_tol=0.01, var_tol=0.01,
+                                label="log(security time)")
+        within1 = sum(abs(v - mu) <= sigma2 ** 0.5 for v in logs) / len(logs)
+        self.assertAlmostEqual(within1, 0.6827, delta=0.015)
+
+    def test_simulate_draws_match_spec(self):
+        # End to end: record every screening time drawn inside simulate()
+        recorded = {SPEC_PRECHECK_TIME: [], SPEC_SECURITY_TIME: []}
+        real = main.lognormal_time
+        def recording(mean, sd, rng=random):
+            v = real(mean, sd, rng)
+            recorded[mean].append(v)
+            return v
+        with mock.patch.object(main, "lognormal_time", recording):
+            for seed in range(1, 21):
+                run_quiet(seed)
+        helpers.assert_mean_var(self, recorded[SPEC_SECURITY_TIME], SPEC_SECURITY_TIME,
+                                SPEC_SECURITY_SD ** 2, mean_tol=6.0,
+                                var_tol=0.25 * SPEC_SECURITY_SD ** 2, label="simulate security")
+        helpers.assert_mean_var(self, recorded[SPEC_PRECHECK_TIME], SPEC_PRECHECK_TIME,
+                                SPEC_PRECHECK_SD ** 2, mean_tol=4.0,
+                                var_tol=0.3 * SPEC_PRECHECK_SD ** 2, label="simulate precheck")
+
+    def test_screening_randomness_does_not_change_passengers(self):
+        # Screening uses its own random stream, so arrivals and passengers are
+        # the same for a seed even if screening times change
+        _, a = run_recording(3)
+        with mock.patch.object(main, "SECURITY_SD", 5):
+            _, b = run_recording(3)
+        n = min(len(a), len(b))
+        self.assertEqual([(p.arrival_time, p.precheck, p.seat_row, p.group_number) for p in a[:n]],
+                         [(p.arrival_time, p.precheck, p.seat_row, p.group_number) for p in b[:n]])
 
 
 class TestGroupCallRate(unittest.TestCase):

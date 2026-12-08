@@ -17,7 +17,8 @@ SHARED_SETTINGS = [
     "START_TIME", "STEP", "REAL_SECOND_PER_MINUTE", "TOTAL_PASSENGERS",
     "ARRIVAL_RATE", "PRECHECK_CHANCE",
     "BOARDING_START", "BOARDING_CUTOFF", "NUM_GROUPS", "NEXT_GROUP_THRESHOLD",
-    "GROUP_CALL_INTERVAL", "PRECHECK_TIME", "SECURITY_TIME", "SUMMARY_INTERVAL",
+    "GROUP_CALL_INTERVAL", "PRECHECK_TIME", "PRECHECK_SD", "SECURITY_TIME", "SECURITY_SD",
+    "SUMMARY_INTERVAL",
 ]
 STAGE_KEYS = ["precheck_waiting", "precheck_lane", "security_waiting", "security_lane",
               "gate_area", "desk_line", "jet_bridge", "aisle", "seated", "denied"]
@@ -116,19 +117,32 @@ class TestTwoLaneSimulation(unittest.TestCase):
             self.assertEqual(len(state["security_lane"]), sum(map(len, state["security_lanes"])))
 
     def test_lanes_stay_balanced(self):
+        # People join the shorter lane; with random screening times the lanes can
+        # drift apart briefly, but never by much
         _, steps = collect(6)
+        diffs = []
         for t, state in steps:
             a, b = map(len, state["security_lanes"])
-            self.assertLessEqual(abs(a - b), 1, two.clock(t))
+            diffs.append(abs(a - b))
+            self.assertLessEqual(abs(a - b), 3, two.clock(t))
+        self.assertLess(statistics.mean(diffs), 1.0)
 
-    def test_each_lane_screens_once_per_two_minutes(self):
-        with mock.patch.object(security, "process_passenger", autospec=True,
-                               side_effect=security.process_passenger) as sec_calls, \
-             mock.patch.object(two.servicedesk, "process", autospec=True,
-                               side_effect=two.servicedesk.process) as steps:
+    def test_both_lanes_share_the_work(self):
+        served = []
+        real_serve = security.serve
+        def counting_serve(lane, now, step, draw):
+            out = real_serve(lane, now, step, draw)
+            lane.__dict__.setdefault("n_served", 0)
+            lane.n_served += len(out)
+            if lane not in served:
+                served.append(lane)
+            return out
+        with mock.patch.object(security, "serve", counting_serve):
             run_quiet(two, 1)
-        every = two.SECURITY_TIME // two.STEP                     # every 4 steps
-        self.assertEqual(sec_calls.call_count, 2 * -(-steps.call_count // every))
+        self.assertEqual(len(served), 2)
+        a, b = (lane.n_served for lane in served)
+        self.assertGreater(min(a, b), 20)
+        self.assertLess(abs(a - b), 0.15 * (a + b))
 
     def test_cutoff_clears_both_lanes(self):
         _, steps = collect(7)

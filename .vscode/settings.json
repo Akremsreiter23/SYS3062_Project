@@ -1,0 +1,6 @@
+{
+    // Code Runner: always run the whole file, even when some text is selected
+    "code-runner.ignoreSelection": true,
+    // Pylance: find the simulation modules (main, airplane, ...) when editing tests/
+    "python.analysis.extraPaths": ["code"]
+}

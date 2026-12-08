@@ -40,5 +40,10 @@ class TestPrecheck(unittest.TestCase):
         self.assertEqual(self.pre.processed_passengers, 0)
 
 
+
+class TestPrecheckServe(helpers.ServeTestsMixin, unittest.TestCase):
+    make_lane = precheck
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -47,5 +47,10 @@ class TestSecurity(unittest.TestCase):
         self.assertTrue(self.sec.has_room())
 
 
+
+class TestSecurityServe(helpers.ServeTestsMixin, unittest.TestCase):
+    make_lane = security
+
+
 if __name__ == "__main__":
     unittest.main()

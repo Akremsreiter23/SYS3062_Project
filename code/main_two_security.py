@@ -6,6 +6,7 @@ security lanes (10 people each, 2 minutes per person) has fewer people.
 Run with:  python3 main_two_security.py
 """
 import time
+import math
 import random
 from multiprocessing import Pool
 
@@ -30,8 +31,11 @@ NUM_GROUPS = 8
 NEXT_GROUP_THRESHOLD = 5   # call the next group when the desk line has this many or fewer
 GROUP_CALL_INTERVAL = 15   # seconds (0.25 min): groups are called at most this often
 
-PRECHECK_TIME = 60    # seconds to screen one precheck passenger (1 minute)
-SECURITY_TIME = 120   # seconds to screen one general passenger (2 minutes)
+# Screening times are lognormal with these means and standard deviations (seconds)
+PRECHECK_TIME = 60    # mean time to screen one precheck passenger (1 minute)
+PRECHECK_SD = 30
+SECURITY_TIME = 120   # mean time to screen one general passenger (2 minutes)
+SECURITY_SD = 60
 NUM_SECURITY_LANES = 2   # general security lanes, each with its own officer
 
 SUMMARY_INTERVAL = 10 * 60   # print a summary every 10 minutes
@@ -57,6 +61,13 @@ def fill_shortest_lane(waiting, lanes):
         if not open_lanes:
             break
         min(open_lanes, key=lambda lane: len(lane.queue)).add_passenger(waiting.pop(0))
+
+
+def lognormal_time(mean, sd, rng=random):
+    """Draw a lognormal time with the given mean and standard deviation (seconds)."""
+    sigma2 = math.log(1 + (sd / mean) ** 2)
+    mu = math.log(mean) - sigma2 / 2
+    return rng.lognormvariate(mu, math.sqrt(sigma2))
 
 
 def run_one(seed):
@@ -94,6 +105,15 @@ def simulate(seed=None, verbose=True, realtime=True, on_step=None):
     as on_step(sim_time, state), where state maps each stage to the passengers in it."""
     random.seed(seed)
     reset_pools()
+    # Separate random stream for screening times, so passengers (arrivals, precheck,
+    # seats, groups) are identical for the same seed no matter how screening goes
+    service_rng = random.Random(None if seed is None else f"service-{seed}")
+
+    def precheck_time():
+        return lognormal_time(PRECHECK_TIME, PRECHECK_SD, service_rng)
+
+    def security_time():
+        return lognormal_time(SECURITY_TIME, SECURITY_SD, service_rng)
 
     pre_waiting = []
     sec_waiting = []
@@ -144,18 +164,10 @@ def simulate(seed=None, verbose=True, realtime=True, on_step=None):
         fill_lane(pre_waiting, pre)
         fill_shortest_lane(sec_waiting, sec_lanes)
 
-        # Precheck: one passenger every PRECHECK_TIME seconds
-        if (sim_time - START_TIME) % PRECHECK_TIME == 0:
-            done = pre.process_passenger()
-            if done:
-                gate_area.append(done)
-
-        # Security: each lane screens one passenger every SECURITY_TIME seconds
-        if (sim_time - START_TIME) % SECURITY_TIME == 0:
-            for lane in sec_lanes:
-                done = lane.process_passenger()
-                if done:
-                    gate_area.append(done)
+        # Precheck and security: screen people for this step with lognormal times
+        gate_area.extend(pre.serve(sim_time, STEP, precheck_time))
+        for lane in sec_lanes:
+            gate_area.extend(lane.serve(sim_time, STEP, security_time))
 
         # Boarding: call the next group once the service desk line is down to 5 or fewer
         # (at most one group per GROUP_CALL_INTERVAL seconds)
