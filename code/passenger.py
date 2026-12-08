@@ -2,6 +2,14 @@ import random
 
 possible_seat_rows = [i for i in range(1,181)]
 group_sizes = [10,10,10,30,30,30,30,30]
+
+
+def reset_pools():
+    """Refill the seat and group pools so a new trial starts fresh."""
+    possible_seat_rows[:] = range(1, 181)
+    group_sizes[:] = [10, 10, 10, 30, 30, 30, 30, 30]
+
+
 class passenger:
     def __init__(self, index, is_precheck, arrival_time):
         self.index = index
@@ -21,5 +29,3 @@ class passenger:
             random_group = random.randint(0, len(group_sizes)-1)
         group_sizes[random_group] -= 1
         return random_group
-    
-

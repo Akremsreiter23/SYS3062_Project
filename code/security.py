@@ -1,5 +1,5 @@
 #This is the general security object for the project.
-#It has a queue of 10 passengers at a time and takes a minute to process each passenger.
+#It has a queue of 10 passengers at a time and takes 2 minutes to process each passenger.
 
 class security:
     MAX_QUEUE_SIZE = 10

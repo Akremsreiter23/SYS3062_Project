@@ -1,5 +1,5 @@
 #This is the precheck object for the project.
-#It has a queue of 5 passengers at a time and takes 30 seconds to process each passenger.
+#It has a queue of 5 passengers at a time and takes 1 minute to process each passenger.
 
 class precheck:
     MAX_QUEUE_SIZE = 5

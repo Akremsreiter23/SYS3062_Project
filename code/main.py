@@ -1,8 +1,9 @@
 import time
 import random
+from multiprocessing import Pool
 
 from security import security
-from passenger import passenger
+from passenger import passenger, reset_pools
 from precheck import precheck
 from servicedesk import servicedesk
 from airplane import airplane
@@ -12,14 +13,22 @@ STEP = 30
 REAL_SECOND_PER_MINUTE = 1
 TOTAL_PASSENGERS = 180
 
-ARRIVAL_RATE = 1 / 75   # Poisson arrivals: 1 person per minute (per second)
+# Arrivals: Poisson process, exponential time between arrivals, starting at START_TIME
+ARRIVAL_RATE = 1 / 75    # 1 person per 75 seconds
 PRECHECK_CHANCE = 0.2   # 20% of passengers are precheck, 80% general
 
 BOARDING_START = 10 * 3600            # groups start being called at 10:00
-BOARDING_CUTOFF = 10 * 3600 + 30 * 60 # 10:20 - anyone not at the gate yet is denied
+BOARDING_CUTOFF = 10 * 3600 + 30 * 60 # 10:30 - anyone not at the gate yet is denied
 NUM_GROUPS = 8
+NEXT_GROUP_THRESHOLD = 5   # call the next group when the desk line has this many or fewer
+GROUP_CALL_INTERVAL = 15   # seconds (0.25 min): groups are called at most this often
+
+PRECHECK_TIME = 60    # seconds to screen one precheck passenger (1 minute)
+SECURITY_TIME = 120   # seconds to screen one general passenger (2 minutes)
 
 SUMMARY_INTERVAL = 10 * 60   # print a summary every 10 minutes
+
+SEEDS = [1, 2, 3, 4, 5,6,7,8,9,10]      # one trial per seed, run in parallel
 
 
 def clock(t):
@@ -33,12 +42,42 @@ def fill_lane(waiting, lane):
         lane.add_passenger(waiting.pop(0))
 
 
+def run_one(seed):
+    """One trial with no printing and no real-time delay (used by the Pool)."""
+    return simulate(seed, verbose=False, realtime=False)
+
+
 def main():
-    random.seed(0)
-    simulate()
+    with Pool() as pool:
+        results = pool.map(run_one, SEEDS)   # runs in parallel, one process per CPU core
+
+    for r in results:
+        print(f"Seed {r['seed']}: seated {r['seated']}, denied {r['denied']}, finished {clock(r['finish'])}")
+
+    n = len(results)
+    print(f"\nAverage of {n} trials: "
+          f"seated {sum(r['seated'] for r in results) / n:.1f}, "
+          f"denied {sum(r['denied'] for r in results) / n:.1f}, "
+          f"finished {clock(sum(r['finish'] for r in results) / n)}")
 
 
-def simulate():
+def generate_arrival_times():
+    """Draw every passenger's arrival time (in seconds), in arrival order.
+    Poisson process: time between arrivals is Exponential(ARRIVAL_RATE)."""
+    times = []
+    t = START_TIME
+    for _ in range(TOTAL_PASSENGERS):
+        t += random.expovariate(ARRIVAL_RATE)
+        times.append(t)
+    return times
+
+
+def simulate(seed=None, verbose=True, realtime=True, on_step=None):
+    """Run one trial. If on_step is given, it is called after every 30s step
+    as on_step(sim_time, state), where state maps each stage to the passengers in it."""
+    random.seed(seed)
+    reset_pools()
+
     pre_waiting = []
     sec_waiting = []
     sec = security()
@@ -48,6 +87,7 @@ def simulate():
     gate_area = []        # cleared security, waiting for their group to be called
     denied = []           # reached the airport but didn't make it to the gate by the cutoff
     current_group = -1    # highest group called so far (-1 = boarding not started)
+    last_group_call = None  # sim_time of the last group call
     sim_time = START_TIME
     created = 0
     gate_closed = False
@@ -70,38 +110,41 @@ def simulate():
             print(f"  Denied boarding:        {len(denied) + never_arrived}"
                   f"  ({len(denied)} still in line at {clock(BOARDING_CUTOFF)}, {never_arrived} hadn't arrived)")
 
-    # First arrival time
-    next_arrival = START_TIME + random.expovariate(ARRIVAL_RATE)
+    arrival_times = generate_arrival_times()
 
     while ((not gate_closed and created < TOTAL_PASSENGERS) or pre_waiting or sec_waiting
            or sec.queue or pre.queue or gate_area or desk.queue or not plane.is_empty()):
 
         # Arrivals: anyone whose arrival time has passed joins their line
-        while not gate_closed and created < TOTAL_PASSENGERS and next_arrival <= sim_time:
-            created += 1
+        while not gate_closed and created < TOTAL_PASSENGERS and arrival_times[created] <= sim_time:
             is_precheck = random.random() < PRECHECK_CHANCE
-            p = passenger(created, is_precheck, next_arrival)
+            p = passenger(created + 1, is_precheck, arrival_times[created])
             (pre_waiting if is_precheck else sec_waiting).append(p)
-            next_arrival += random.expovariate(ARRIVAL_RATE)
+            created += 1
 
         # Move into lanes if there's room
         fill_lane(pre_waiting, pre)
         fill_lane(sec_waiting, sec)
 
-        # Precheck: one passenger every 30s (every step)
-        done = pre.process_passenger()
-        if done:
-            gate_area.append(done)
+        # Precheck: one passenger every PRECHECK_TIME seconds
+        if (sim_time - START_TIME) % PRECHECK_TIME == 0:
+            done = pre.process_passenger()
+            if done:
+                gate_area.append(done)
 
-        # Security: one passenger every 60s
-        if sim_time % 60 == 0:
+        # Security: one passenger every SECURITY_TIME seconds
+        if (sim_time - START_TIME) % SECURITY_TIME == 0:
             done = sec.process_passenger()
             if done:
                 gate_area.append(done)
 
-        # Boarding: call the next group once the service desk line is empty
-        if sim_time >= BOARDING_START and current_group < NUM_GROUPS - 1 and not desk.queue:
+        # Boarding: call the next group once the service desk line is down to 5 or fewer
+        # (at most one group per GROUP_CALL_INTERVAL seconds)
+        if (sim_time >= BOARDING_START and current_group < NUM_GROUPS - 1
+                and len(desk.queue) <= NEXT_GROUP_THRESHOLD
+                and (last_group_call is None or sim_time - last_group_call >= GROUP_CALL_INTERVAL)):
             current_group += 1
+            last_group_call = sim_time
 
         # Anyone in the gate area whose group has been called lines up at the desk
         called = [p for p in gate_area if p.group_number <= current_group]
@@ -117,7 +160,8 @@ def simulate():
         for _ in range(STEP // airplane.MOVE_TIME):
             plane.tick()
 
-        time.sleep(STEP / 60 * REAL_SECOND_PER_MINUTE)
+        if realtime:
+            time.sleep(STEP / 60 * REAL_SECOND_PER_MINUTE)
         sim_time += STEP
 
         # Boarding cutoff: anyone not in the gate area / desk line / plane is denied
@@ -127,10 +171,35 @@ def simulate():
                 denied.extend(line)
                 line.clear()
 
-        if sim_time % SUMMARY_INTERVAL == 0:
+        if on_step is not None:
+            on_step(sim_time, {
+                "precheck_waiting": pre_waiting,
+                "precheck_lane": pre.queue,
+                "security_waiting": sec_waiting,
+                "security_lane": sec.queue,
+                "gate_area": gate_area,
+                "desk_line": desk.queue,
+                "jet_bridge": plane.jet_bridge,
+                "aisle": [p for p in plane.aisle if p is not None],
+                "seated": plane.seated,
+                "denied": denied,
+                "s2_on": desk.s2_on,
+                "created": created,
+                "groups_called": current_group + 1,
+            })
+
+        if verbose and sim_time % SUMMARY_INTERVAL == 0:
             summary("Status")
 
-    summary("Final")
+    if verbose:
+        summary("Final")
+
+    return {
+        "seed": seed,
+        "seated": len(plane.seated),
+        "denied": len(denied) + (TOTAL_PASSENGERS - created),
+        "finish": sim_time,
+    }
 
 
 if __name__ == "__main__":
